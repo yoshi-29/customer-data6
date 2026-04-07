@@ -1,0 +1,1592 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>顧客管理台帳 CRM</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  
+  <style>
+    /* カスタムスクロールバー＆基本フォント設定 */
+    body {
+      font-family: "メイリオ", Meiryo, sans-serif;
+      background-color: #f1f5f9;
+      color: #334155;
+    }
+    .custom-scrollbar::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb {
+      background-color: #cbd5e1;
+      border-radius: 10px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+      background-color: #94a3b8;
+    }
+    /* 印刷時の設定 */
+    @media print {
+      body { background-color: white; }
+      .print-hidden { display: none !important; }
+      .print-visible { display: block !important; }
+    }
+    /* フェードインアニメーション */
+    .fade-in {
+      animation: fadeIn 0.3s ease-in-out;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(5px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body class="h-screen w-screen overflow-hidden flex relative">
+
+  <!-- アプリケーションのルートコンテナ -->
+  <div id="app" class="flex w-full h-full">
+    <!-- JSで描画されます -->
+  </div>
+
+  <script>
+    // ==========================================
+    // 0. エラー監視（画面が止まるのを防ぐ）
+    // ==========================================
+    window.addEventListener('error', function(e) {
+      console.error('システムエラー:', e);
+      if(window.app && window.app.showNotification) {
+        window.app.showNotification('エラーが発生しました。画面を再読み込みしてください。', true);
+      }
+    });
+
+    // ==========================================
+    // 1. データベース & ユーティリティ
+    // ==========================================
+    const DB_NAME = 'CRM_Professional_HTML_DB';
+    const STORE_NAME = 'contacts';
+
+    const initDB = () => {
+      return new Promise((resolve, reject) => {
+        const request = indexedDB.open(DB_NAME, 1);
+        request.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) {
+            db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+          }
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    };
+
+    const saveToDB = async (contacts) => {
+      try {
+        const db = await initDB();
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        store.clear();
+        contacts.forEach(c => store.add(c));
+      } catch (e) {
+        console.error('DB保存エラー:', e);
+      }
+    };
+
+    const esc = (str) => {
+      if (str == null) return '';
+      return String(str).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    };
+
+    const calculateAge = (birthDate) => {
+      if (!birthDate) return null;
+      const birth = new Date(birthDate);
+      const today = new Date();
+      let age = today.getFullYear() - birth.getFullYear();
+      const m = today.getMonth() - birth.getMonth();
+      if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) age--;
+      return age;
+    };
+
+    const getGolfLabel = (val) => {
+      if (val === true || val === 'true') return '✅ プレーする';
+      if (val === false || val === 'false') return '❌ しない';
+      return '不明';
+    };
+
+    const SAMPLE_DATA = [
+      {
+        id: "sample-1",
+        lastName: "田中", firstName: "誠", lastNameKana: "タナカ", firstNameKana: "マコト",
+        org: "仙台土木事務所", dept: "道路管理課", position: "主査",
+        mobile: "090-1111-2222", phone: "022-123-4567", email: "tanaka.m@example.pref.jp",
+        hometown: "宮城県", birthDate: "1982-04-15", age: "", ageType: "heard", playsGolf: true,
+        notes: "真面目な性格。地元の少年野球のコーチをしている。交渉時は事前のアポ必須。",
+        lastVerified: "2026-03-10", updatedAt: Date.now() - 10000,
+        transfers: [
+          { id: 101, date: "2024-04-01", category: "internal", note: "仙台土木事務所 道路管理課 主査" }
+        ],
+        projects: [
+          { id: 201, date: "2026-01-15", title: "国道45号線 補修工事協議", result: "円滑に合意形成が完了した。" }
+        ],
+        updateLogs: []
+      },
+      {
+        id: "sample-2",
+        lastName: "佐藤", firstName: "亮", lastNameKana: "サトウ", firstNameKana: "リョウ",
+        org: "株式会社東北ロード", dept: "営業部", position: "部長",
+        mobile: "080-3333-4444", phone: "022-987-6543", email: "sato.r@tohoku-road.co.jp",
+        hometown: "山形県", birthDate: "1975-08-22", age: "", ageType: "estimated", playsGolf: false,
+        notes: "決断が早い。コストパフォーマンスを重視する傾向あり。",
+        lastVerified: "2024-11-20", updatedAt: Date.now() - 86400000 * 500,
+        transfers: [
+          { id: 102, date: "2015-04-01", category: "join", note: "株式会社東北ロード 入社" },
+          { id: 103, date: "2022-04-01", category: "internal", note: "営業部 部長に就任" }
+        ],
+        projects: [],
+        updateLogs: []
+      },
+      {
+        id: "sample-3",
+        lastName: "鈴木", firstName: "花子", lastNameKana: "スズキ", firstNameKana: "ハナコ",
+        org: "宮城建設株式会社", dept: "設計部", position: "主任",
+        mobile: "070-5555-6666", phone: "", email: "suzuki.h@miyagi-ken.co.jp",
+        hometown: "福島県", birthDate: "1990-12-05", age: "", ageType: "heard", playsGolf: null,
+        notes: "細かい仕様の確認が多い。メールでの連絡を好む。",
+        lastVerified: "2026-04-01", updatedAt: Date.now() - 5000,
+        transfers: [
+          { id: 104, date: "2018-10-01", category: "change_job", note: "宮城建設株式会社 中途入社" }
+        ],
+        projects: [
+          { id: 202, date: "2026-02-20", title: "新規バイパス設計コンペ", result: "当社の提案が採用された。" }
+        ],
+        updateLogs: []
+      }
+    ];
+
+    // ==========================================
+    // 2. 状態管理 (State)
+    // ==========================================
+    const state = {
+      contacts: [],
+      selectedId: null,
+      searchQuery: '',
+      isEditing: false,
+      activeTab: 'profile', // profile, timeline, history, projects
+      viewMode: 'dashboard', // dashboard, detail, settings, print-list, print-detail, stale-list
+      geminiKey: localStorage.getItem('crm_gemini_key') || '',
+      aiAnalysis: JSON.parse(localStorage.getItem('crm_ai_cache') || '{}'),
+      isAnalyzing: false,
+      mergeModalOpen: false,
+      
+      // 一括登録用ステート
+      bulkProjectModalOpen: false,
+      bulkProjectSearch: '',
+      bulkProjectTargetIds: [],
+      
+      notification: null,
+      confirmModal: null
+    };
+
+    // フィルタリングされた連絡先（安全な取り出し・更新日順）
+    const getFilteredContacts = () => {
+      if (!state.contacts || !Array.isArray(state.contacts)) return [];
+      
+      const query = (state.searchQuery || '').toLowerCase().trim();
+      if (!query) {
+        return [...state.contacts].sort((a, b) => {
+          const timeA = a.updatedAt || 0;
+          const timeB = b.updatedAt || 0;
+          return timeB - timeA; // 降順（新しいものが上）
+        });
+      }
+      
+      const keywords = query.split(/\s+/); 
+      return state.contacts.filter(c => {
+        const textToSearch = [
+          c.lastName || '', c.firstName || '', c.lastNameKana || '', c.firstNameKana || '',
+          c.org || '', c.dept || '', c.position || '', c.notes || ''
+        ].join(' ').toLowerCase();
+        
+        return keywords.every(kw => textToSearch.includes(kw)); 
+      }).sort((a, b) => {
+        const timeA = a.updatedAt || 0;
+        const timeB = b.updatedAt || 0;
+        return timeB - timeA; // 降順（新しいものが上）
+      });
+    };
+
+    const getStaleDateStr = () => {
+      const now = new Date();
+      now.setFullYear(now.getFullYear() - 1);
+      return now.toISOString().split('T')[0];
+    };
+
+    // ==========================================
+    // 3. アクションハンドラ (Windowオブジェクトに登録)
+    // ==========================================
+    window.app = {
+      showNotification: (msg, isError = false) => {
+        state.notification = { msg, isError };
+        render();
+        setTimeout(() => { state.notification = null; render(); }, 4000);
+      },
+      confirmAction: (msg, actionName, actionArg) => {
+        state.confirmModal = { msg, actionName, actionArg };
+        render();
+      },
+      executeConfirm: () => {
+        if(state.confirmModal) {
+          const { actionName, actionArg } = state.confirmModal;
+          state.confirmModal = null;
+          if (actionArg !== undefined) {
+             window.app[actionName](actionArg);
+          } else {
+             window.app[actionName]();
+          }
+        }
+      },
+      cancelConfirm: () => {
+        state.confirmModal = null;
+        render();
+      },
+      handleSearch: (val) => { 
+        state.searchQuery = val || ''; 
+        const sbList = document.getElementById('sidebar-list-container');
+        if (sbList) sbList.innerHTML = generateSidebarListHtml();
+
+        const plBody = document.getElementById('print-list-body');
+        if (plBody) plBody.innerHTML = generateListBodyHtml(getFilteredContacts());
+
+        const slBody = document.getElementById('stale-list-body');
+        if (slBody) {
+          const staleDate = getStaleDateStr();
+          const staleContacts = getFilteredContacts().filter(c => !c.lastVerified || c.lastVerified < staleDate);
+          slBody.innerHTML = generateListBodyHtml(staleContacts);
+        }
+        lucide.createIcons();
+      },
+      selectContact: (id) => {
+        if (state.isEditing) window.app.gatherFormData();
+        state.selectedId = id;
+        state.viewMode = 'detail';
+        state.isEditing = false;
+        state.activeTab = 'profile';
+        render();
+      },
+      setView: (mode) => {
+        if (state.isEditing) window.app.gatherFormData();
+        state.viewMode = mode || 'dashboard';
+        if (mode === 'dashboard' || mode === 'settings' || mode === 'print-list' || mode === 'stale-list') {
+          state.selectedId = null;
+          state.isEditing = false;
+        }
+        render();
+      },
+      setTab: (tab) => {
+        if(state.isEditing) window.app.gatherFormData();
+        state.activeTab = tab || 'profile';
+        render();
+      },
+      toggleEdit: () => {
+        if (state.isEditing) window.app.gatherFormData();
+        state.isEditing = !state.isEditing;
+        render();
+      },
+      deleteContactAction: (id) => {
+        window.app.confirmAction('この担当者のデータを完全に削除しますか？\n（復元できません）', 'doDeleteContact', id);
+      },
+      doDeleteContact: (id) => {
+        state.contacts = state.contacts.filter(c => c.id !== id);
+        state.selectedId = null;
+        state.viewMode = 'dashboard';
+        saveToDB(state.contacts);
+        render();
+        window.app.showNotification('データを削除しました');
+      },
+      createNew: () => {
+        const id = Date.now().toString();
+        const newItem = {
+          id, lastName: '', firstName: '', lastNameKana: '', firstNameKana: '',
+          org: '', dept: '', position: '', mobile: '', phone: '', email: '',
+          hometown: '', birthDate: '', age: '', ageType: 'estimated', playsGolf: '',
+          notes: '', lastVerified: new Date().toISOString().split('T')[0],
+          updatedAt: Date.now(), transfers: [], projects: [], updateLogs: []
+        };
+        state.contacts.unshift(newItem);
+        state.selectedId = id;
+        state.viewMode = 'detail';
+        state.activeTab = 'profile';
+        state.isEditing = true;
+        state.searchQuery = '';
+        render();
+      },
+      addTransfer: () => {
+        window.app.gatherFormData();
+        const c = state.contacts.find(x => x.id === state.selectedId);
+        if (c) {
+          if(!c.transfers) c.transfers = [];
+          c.transfers.unshift({ id: Date.now(), date: '', category: 'transfer', note: '' });
+          render();
+        }
+      },
+      removeTransfer: (tid) => {
+        window.app.gatherFormData();
+        const c = state.contacts.find(x => x.id === state.selectedId);
+        if (c && c.transfers) {
+          c.transfers = c.transfers.filter(t => t.id !== tid);
+          render();
+        }
+      },
+      addProject: () => {
+        window.app.gatherFormData();
+        const c = state.contacts.find(x => x.id === state.selectedId);
+        if (c) {
+          if(!c.projects) c.projects = [];
+          c.projects.unshift({ id: Date.now(), date: new Date().toISOString().split('T')[0], title: '', result: '' });
+          render();
+        }
+      },
+      removeProject: (pid) => {
+        window.app.gatherFormData();
+        const c = state.contacts.find(x => x.id === state.selectedId);
+        if (c && c.projects) {
+          c.projects = c.projects.filter(p => p.id !== pid);
+          render();
+        }
+      },
+      gatherFormData: () => {
+        if (!state.selectedId || !state.isEditing) return;
+        const c = state.contacts.find(x => x.id === state.selectedId);
+        if (!c) return;
+        
+        const updateField = (id, obj, key) => {
+          const el = document.getElementById(id);
+          if (el) obj[key] = el.value;
+        };
+
+        // 変更検知用のオブジェクトを作成する関数（全基本情報 + 経歴・実績も監視）
+        const getCompareObj = (contact) => ({
+          lastName: contact.lastName, firstName: contact.firstName, 
+          lastNameKana: contact.lastNameKana, firstNameKana: contact.firstNameKana,
+          org: contact.org, dept: contact.dept, position: contact.position, 
+          phone: contact.phone, mobile: contact.mobile, email: contact.email,
+          hometown: contact.hometown, birthDate: contact.birthDate, 
+          age: contact.age, ageType: contact.ageType, playsGolf: contact.playsGolf,
+          lastVerified: contact.lastVerified, notes: contact.notes,
+          transfers: JSON.stringify(contact.transfers),
+          projects: JSON.stringify(contact.projects)
+        });
+
+        const oldStr = JSON.stringify(getCompareObj(c));
+        const oldVerified = c.lastVerified;
+
+        updateField('edit-lastNameKana', c, 'lastNameKana');
+        updateField('edit-firstNameKana', c, 'firstNameKana');
+        updateField('edit-lastName', c, 'lastName');
+        updateField('edit-firstName', c, 'firstName');
+        updateField('edit-org', c, 'org');
+        updateField('edit-dept', c, 'dept');
+        updateField('edit-position', c, 'position');
+        updateField('edit-mobile', c, 'mobile');
+        updateField('edit-phone', c, 'phone');
+        updateField('edit-email', c, 'email');
+        updateField('edit-hometown', c, 'hometown');
+        updateField('edit-birthDate', c, 'birthDate');
+        updateField('edit-age', c, 'age');
+        updateField('edit-ageType', c, 'ageType');
+        
+        const golfEl = document.getElementById('edit-playsGolf');
+        if (golfEl) {
+          c.playsGolf = golfEl.value === 'true' ? true : golfEl.value === 'false' ? false : '';
+        }
+        
+        updateField('edit-lastVerified', c, 'lastVerified');
+        updateField('edit-notes', c, 'notes');
+
+        if (c.transfers) {
+          c.transfers.forEach(t => {
+            updateField(`trans-date-${t.id}`, t, 'date');
+            updateField(`trans-cat-${t.id}`, t, 'category');
+            updateField(`trans-note-${t.id}`, t, 'note');
+          });
+        }
+        
+        if (c.projects) {
+          c.projects.forEach(p => {
+            updateField(`proj-date-${p.id}`, p, 'date');
+            updateField(`proj-title-${p.id}`, p, 'title');
+            updateField(`proj-result-${p.id}`, p, 'result');
+          });
+        }
+
+        const newStr = JSON.stringify(getCompareObj(c));
+        
+        if (oldStr !== newStr) {
+          // 何らかの変更があり、かつ最終確認日が手動で変更されていなければ自動で今日にする
+          if (c.lastVerified === oldVerified) {
+            c.lastVerified = new Date().toISOString().split('T')[0];
+          }
+          if(!c.updateLogs) c.updateLogs = [];
+          c.updateLogs.push({ id: Date.now(), date: new Date().toISOString().split('T')[0], note: 'データを更新・確認しました' });
+        }
+        
+        c.updatedAt = Date.now();
+        saveToDB(state.contacts);
+      },
+      exportData: () => {
+        const blob = new Blob([JSON.stringify(state.contacts, null, 2)], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `顧客管理台帳_バックアップ.json`;
+        a.click();
+        window.app.showNotification('バックアップファイルを保存しました');
+      },
+      importCSV: (input) => {
+        const file = input.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          try {
+            const lines = ev.target.result.split(/\r?\n/);
+            if (lines.length < 2) return;
+            const headers = lines[0].split(',').map(h => h.trim().replace(/"/g, ''));
+            const newItems = lines.slice(1).map(line => {
+              if (!line.trim()) return null;
+              const vals = line.split(',').map(v => v.trim().replace(/"/g, ''));
+              const row = {};
+              headers.forEach((h, i) => row[h] = vals[i]);
+              const find = (keys) => {
+                const k = Object.keys(row).find(x => keys.some(y => x.includes(y)));
+                return k ? row[k] : '';
+              };
+              const rawName = find(['氏名', '名前', '氏', 'Name']) || '';
+              const nameParts = rawName.split(/\s+/);
+              return {
+                id: `csv-${Date.now()}-${Math.random()}`,
+                lastName: nameParts[0] || '',
+                firstName: nameParts.slice(1).join(' ') || '',
+                lastNameKana: find(['カナ', 'ふりがな']) || '',
+                firstNameKana: '',
+                org: find(['会社', '組織', '勤務先']),
+                dept: find(['部署', '配属']),
+                position: find(['役職']),
+                email: find(['メール']),
+                phone: find(['電話']),
+                mobile: find(['携帯']),
+                birthDate: find(['生年月日', '誕生日']),
+                hometown: find(['住所', '出身']),
+                lastVerified: new Date().toISOString().split('T')[0],
+                updatedAt: Date.now(),
+                transfers: [], projects: [], updateLogs: [], notes: '', age: '', ageType: 'estimated', playsGolf: ''
+              };
+            }).filter(x => x && (x.lastName || x.firstName));
+            
+            if (newItems.length > 0) {
+              state.contacts = [...newItems, ...state.contacts];
+              saveToDB(state.contacts);
+              window.app.showNotification(`${newItems.length}件のデータを取り込みました`);
+              render();
+            } else {
+              window.app.showNotification('取り込めるデータがありませんでした', true);
+            }
+          } catch(e) {
+            window.app.showNotification('ファイルの読み込みに失敗しました', true);
+          }
+        };
+        reader.readAsText(file, 'Shift_JIS');
+      },
+      saveGemini: () => {
+        const val = document.getElementById('input-gemini').value;
+        state.geminiKey = val;
+        localStorage.setItem('crm_gemini_key', val);
+        window.app.showNotification('APIキーを保存しました');
+      },
+      resetDBAction: () => {
+        window.app.confirmAction('本当に全データを消去しますか？\n実行すると初期状態に戻り、復元できません。', 'doResetDB');
+      },
+      doResetDB: () => {
+        indexedDB.deleteDatabase(DB_NAME);
+        localStorage.clear();
+        window.location.reload();
+      },
+      analyzeAI: async () => {
+        if (!state.selectedId || !state.geminiKey) {
+          window.app.showNotification('設定画面でAPIキーを登録してください', true);
+          return;
+        }
+        const c = state.contacts.find(x => x.id === state.selectedId);
+        if (!c) return;
+        state.isAnalyzing = true;
+        render(); 
+        try {
+          const prompt = `名前:${c.lastName} ${c.firstName},経歴:${JSON.stringify(c.transfers||[])},実績:${JSON.stringify(c.projects||[])}`;
+          const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${state.geminiKey}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ contents: [{ parts: [{ text: `以下の経歴を分析し、接し方の要点を日本語で簡潔に3点挙げてください。\n${prompt}` }] }] })
+          });
+          const data = await res.json();
+          const text = data.candidates?.[0]?.content?.parts?.[0]?.text || "分析失敗";
+          state.aiAnalysis[c.id] = text;
+          localStorage.setItem('crm_ai_cache', JSON.stringify(state.aiAnalysis));
+          window.app.showNotification('AI分析が完了しました');
+        } catch(e) { 
+          window.app.showNotification("AI連携に失敗しました", true); 
+        }
+        state.isAnalyzing = false;
+        render();
+      },
+
+      // --- 統合(マージ)関連 ---
+      openMergeModal: () => {
+        state.mergeModalOpen = true;
+        render();
+      },
+      closeMergeModal: () => {
+        state.mergeModalOpen = false;
+        render();
+      },
+      executeMerge: () => {
+        const targetId = document.getElementById('merge-target-id').value;
+        const msgEl = document.getElementById('merge-msg');
+        
+        if (!targetId) {
+          if(msgEl) msgEl.innerHTML = '統合元のデータを選択してください。';
+          return;
+        }
+        
+        const baseIndex = state.contacts.findIndex(c => c.id === state.selectedId);
+        const targetIndex = state.contacts.findIndex(c => c.id === targetId);
+        if (baseIndex === -1 || targetIndex === -1) {
+           if(msgEl) msgEl.innerHTML = '対象のデータが見つかりません。';
+           return;
+        }
+        
+        const target = state.contacts[targetIndex];
+        const confirmMsg = `「${target.lastName} ${target.firstName}」のデータを統合し、元のデータは削除します。\nよろしいですか？`;
+        window.app.confirmAction(confirmMsg, 'doMerge', { baseIndex, targetIndex, targetId });
+      },
+      doMerge: ({ baseIndex, targetIndex, targetId }) => {
+        const base = state.contacts[baseIndex];
+        const target = state.contacts[targetIndex];
+
+        // 空欄の補完
+        const fill = (key) => { if (!base[key] && target[key]) base[key] = target[key]; };
+        ['lastName', 'firstName', 'lastNameKana', 'firstNameKana', 'org', 'dept', 'position', 
+         'mobile', 'phone', 'email', 'hometown', 'birthDate', 'age'].forEach(fill);
+        
+        if (base.playsGolf == null || base.playsGolf === '') base.playsGolf = target.playsGolf;
+
+        // 配列の統合
+        if (target.transfers && target.transfers.length > 0) base.transfers = [...(base.transfers || []), ...target.transfers];
+        if (target.projects && target.projects.length > 0) base.projects = [...(base.projects || []), ...target.projects];
+        if (target.updateLogs && target.updateLogs.length > 0) base.updateLogs = [...(base.updateLogs || []), ...target.updateLogs];
+
+        // メモの結合
+        if (target.notes) {
+          base.notes = base.notes ? base.notes + '\n\n--- 統合されたメモ ---\n' + target.notes : target.notes;
+        }
+
+        if(!base.updateLogs) base.updateLogs = [];
+        base.updateLogs.push({ id: Date.now(), date: new Date().toISOString().split('T')[0], note: `データ統合実行（旧データから実績等を合体）` });
+        base.updatedAt = Date.now();
+        base.lastVerified = new Date().toISOString().split('T')[0]; // 統合時にも最終確認日を更新
+
+        // 統合元の削除
+        state.contacts.splice(targetIndex, 1);
+        state.mergeModalOpen = false;
+        state.activeTab = 'timeline'; // 統合結果が分かるようにログタブへ切り替え
+        
+        saveToDB(state.contacts);
+        window.app.showNotification('データの統合が完了しました');
+        render();
+      },
+
+      // --- 実績一括登録関連 ---
+      openBulkProjectModal: () => {
+        state.bulkProjectModalOpen = true;
+        state.bulkProjectSearch = '';
+        state.bulkProjectTargetIds = [];
+        render();
+      },
+      closeBulkProjectModal: () => {
+        state.bulkProjectModalOpen = false;
+        render();
+      },
+      setBulkProjectSearch: (val) => {
+        state.bulkProjectSearch = val || '';
+        const candContainer = document.getElementById('bulk-project-candidates-container');
+        if (candContainer) {
+          candContainer.innerHTML = generateBulkProjectCandidatesHtml();
+          lucide.createIcons();
+        }
+      },
+      toggleBulkProjectTarget: (id) => {
+        if (state.bulkProjectTargetIds.includes(id)) {
+          state.bulkProjectTargetIds = state.bulkProjectTargetIds.filter(x => x !== id);
+        } else {
+          state.bulkProjectTargetIds.push(id);
+        }
+        
+        const candContainer = document.getElementById('bulk-project-candidates-container');
+        if (candContainer) candContainer.innerHTML = generateBulkProjectCandidatesHtml();
+        
+        const selContainer = document.getElementById('bulk-project-selected-container');
+        if (selContainer) selContainer.innerHTML = generateBulkProjectSelectedHtml();
+        
+        lucide.createIcons();
+      },
+      executeBulkProject: () => {
+        const titleEl = document.getElementById('bulk-proj-title');
+        const resultEl = document.getElementById('bulk-proj-result');
+        const dateEl = document.getElementById('bulk-proj-date');
+        
+        const title = titleEl ? titleEl.value : '';
+        const result = resultEl ? resultEl.value : '';
+        const date = dateEl ? dateEl.value : '';
+
+        const msgEl = document.getElementById('bulk-msg');
+
+        if (state.bulkProjectTargetIds.length === 0) {
+          if (msgEl) msgEl.innerHTML = '対象者が選択されていません';
+          return;
+        }
+        if (!title) {
+          if (msgEl) msgEl.innerHTML = '案件名を入力してください';
+          return;
+        }
+
+        window.app.confirmAction(`${state.bulkProjectTargetIds.length}名に実績「${title}」を一括登録しますか？`, 'doBulkProject', { title, result, date });
+      },
+      doBulkProject: ({ title, result, date }) => {
+        const newIdBase = Date.now();
+        let count = 0;
+
+        state.contacts = state.contacts.map(c => {
+          if (state.bulkProjectTargetIds.includes(c.id)) {
+            if (!c.projects) c.projects = [];
+            c.projects.unshift({ id: newIdBase + count, date: date || '', title: title || '', result: result || '' });
+            
+            if(!c.updateLogs) c.updateLogs = [];
+            c.updateLogs.push({ id: newIdBase + count + 1000, date: new Date().toISOString().split('T')[0], note: `実績「${title}」を一括登録機能から追加しました` });
+            c.updatedAt = Date.now();
+            c.lastVerified = new Date().toISOString().split('T')[0]; // 一括登録時にも最終確認日を更新
+            count++;
+          }
+          return c;
+        });
+
+        saveToDB(state.contacts);
+        state.bulkProjectModalOpen = false;
+        window.app.showNotification(`${count}名に実績を一括登録しました`);
+        render();
+      }
+    };
+
+    // ==========================================
+    // 4. レンダリング関数群 (Templates)
+    // ==========================================
+    
+    // アラートの代わりとなるオーバーレイUI
+    const renderOverlays = () => {
+      let html = '';
+      if (state.notification) {
+        const bg = state.notification.isError ? 'bg-rose-600' : 'bg-emerald-600';
+        html += `
+          <div class="fixed top-6 right-6 z-[100] ${bg} text-white px-6 py-3 rounded-lg shadow-xl font-bold text-sm fade-in flex items-center gap-2">
+            <i data-lucide="${state.notification.isError ? 'alert-circle' : 'check-circle'}" class="w-5 h-5"></i>
+            ${esc(state.notification.msg)}
+          </div>
+        `;
+      }
+      if (state.confirmModal) {
+        html += `
+          <div class="fixed inset-0 bg-slate-900/60 z-[100] flex items-center justify-center fade-in">
+            <div class="bg-white rounded-xl shadow-2xl p-8 max-w-sm w-full font-bold text-center border border-slate-200">
+              <div class="w-12 h-12 bg-rose-100 text-rose-600 rounded-full flex items-center justify-center mx-auto mb-4">
+                <i data-lucide="help-circle" class="w-6 h-6"></i>
+              </div>
+              <h3 class="text-sm text-slate-800 mb-6 leading-relaxed whitespace-pre-wrap font-bold">${esc(state.confirmModal.msg)}</h3>
+              <div class="flex justify-center gap-3">
+                <button onclick="window.app.cancelConfirm()" class="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs transition-colors font-bold">キャンセル</button>
+                <button onclick="window.app.executeConfirm()" class="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs shadow-md transition-colors font-bold">はい、実行する</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+      return html;
+    };
+
+    const generateSidebarListHtml = () => {
+      const filtered = getFilteredContacts();
+      if (!filtered || filtered.length === 0) return `<div class="p-4 text-center text-xs text-slate-500 font-bold">該当データなし</div>`;
+      
+      return filtered.map(c => `
+        <div onclick="window.app.selectContact('${c.id}')" 
+             class="px-3 py-2 rounded cursor-pointer border-l-4 transition-all ${state.selectedId === c.id && state.viewMode === 'detail' ? 'bg-indigo-700 border-indigo-400 text-white' : 'border-transparent text-slate-300 hover:bg-slate-800'}">
+          <div class="text-[9px] opacity-60 truncate font-bold mb-1">${esc(c.lastNameKana)} ${esc(c.firstNameKana)}</div>
+          <div class="font-bold text-sm truncate text-white">${esc(c.lastName)} ${esc(c.firstName)}</div>
+          <div class="text-[10px] truncate mt-0.5 opacity-80">${esc(c.org) || '(組織未定)'}</div>
+        </div>
+      `).join('');
+    };
+
+    const renderSidebar = () => {
+      return `
+        <div class="w-64 flex-shrink-0 bg-slate-900 flex flex-col h-full print-hidden text-white border-r border-slate-800 z-30">
+          <div class="p-4 border-b border-slate-800">
+            <div class="flex items-center justify-between mb-4">
+              <h1 onclick="window.app.setView('dashboard')" class="text-sm font-bold flex items-center gap-2 cursor-pointer hover:text-indigo-400 transition-colors" title="ダッシュボードへ戻る">
+                <i data-lucide="users" class="w-4 h-4 text-indigo-400"></i> 台帳管理
+              </h1>
+              <button onclick="window.app.setView('settings')" class="p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white" title="設定">
+                <i data-lucide="settings" class="w-4 h-4"></i>
+              </button>
+            </div>
+            <div class="relative">
+              <i data-lucide="search" class="w-3 h-3 absolute left-2.5 top-2 text-slate-500"></i>
+              <input id="search-input" type="text" placeholder="複数キーワード(空白区切)" oninput="window.app.handleSearch(this.value)" value="${esc(state.searchQuery)}"
+                     class="w-full pl-7 pr-2 py-1.5 bg-slate-800 text-xs rounded border-none focus:ring-1 focus:ring-indigo-500 outline-none text-white placeholder-slate-500 font-bold">
+            </div>
+          </div>
+          <div id="sidebar-list-container" class="flex-1 overflow-y-auto p-2 custom-scrollbar space-y-0.5">
+            ${generateSidebarListHtml()}
+          </div>
+          <div class="p-4 border-t border-slate-800 bg-slate-900 font-bold">
+            <button onclick="window.app.createNew()" class="w-full py-2 bg-indigo-600 hover:bg-indigo-500 rounded text-xs font-bold flex items-center justify-center gap-2 transition-colors shadow-sm">
+              <i data-lucide="plus" class="w-3 h-3"></i> 新規登録
+            </button>
+          </div>
+        </div>
+      `;
+    };
+
+    const renderDashboard = () => {
+      const staleDate = getStaleDateStr();
+      const safeContacts = state.contacts || [];
+      const staleCount = safeContacts.filter(c => !c.lastVerified || c.lastVerified < staleDate).length;
+      const recent = [...safeContacts].sort((a,b) => (b.updatedAt||0) - (a.updatedAt||0)).slice(0, 4);
+
+      return `
+        <div class="flex-1 overflow-y-auto p-10 bg-slate-50 fade-in custom-scrollbar">
+          <div class="max-w-4xl mx-auto space-y-6">
+            <div class="bg-indigo-700 rounded-xl p-6 text-white shadow flex items-center justify-between font-bold">
+              <div class="flex items-center gap-4">
+                <div class="bg-white/10 p-3 rounded-lg"><i data-lucide="shield-check" class="w-6 h-6"></i></div>
+                <div>
+                  <h3 class="font-bold text-sm mb-1">データの安全な保存</h3>
+                  <p class="text-indigo-200 text-xs leading-relaxed">データはブラウザ内部に保存されています。PC故障等に備え、定期的にバックアップを実行してください。</p>
+                </div>
+              </div>
+              <button onclick="window.app.exportData()" class="px-6 py-2.5 bg-white text-indigo-700 rounded font-bold text-xs shadow-sm hover:bg-indigo-50 flex items-center gap-2 transition-all">
+                <i data-lucide="download" class="w-4 h-4"></i> 保存を実行
+              </button>
+            </div>
+            
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-6 font-bold text-left">
+              <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between">
+                <div class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-4 border-b pb-2">総登録数</div>
+                <div class="text-4xl font-bold text-slate-800">${safeContacts.length}<span class="text-xs ml-1 text-slate-400">名</span></div>
+              </div>
+              <div onclick="window.app.setView('stale-list')" class="bg-white p-6 rounded-xl border border-orange-100 shadow-sm cursor-pointer hover:border-orange-300 hover:shadow-md transition-all group flex flex-col justify-between">
+                <div class="text-[10px] font-bold text-orange-400 uppercase tracking-widest mb-4 border-b pb-2 border-orange-50 group-hover:text-orange-500">要確認 (1年超過) <i data-lucide="arrow-right" class="w-3 h-3 inline pb-0.5"></i></div>
+                <div class="text-4xl font-bold text-orange-600 group-hover:text-orange-700">${staleCount}<span class="text-xs ml-1 text-orange-400">名</span></div>
+              </div>
+              <div class="bg-slate-800 p-6 rounded-xl shadow text-white flex flex-col justify-between">
+                <div class="text-[10px] font-bold text-indigo-300 uppercase tracking-widest mb-4">一括管理・処理</div>
+                <div class="space-y-2">
+                  <button onclick="window.app.openBulkProjectModal()" class="w-full py-2 bg-emerald-600 hover:bg-emerald-500 rounded text-xs font-bold flex items-center justify-center gap-2 transition-colors">
+                    <i data-lucide="briefcase" class="w-3 h-3"></i> 実績の一括登録
+                  </button>
+                  <button onclick="window.app.setView('print-list')" class="w-full py-2 bg-slate-700 hover:bg-slate-600 rounded text-xs font-bold flex items-center justify-center gap-2 transition-colors">
+                    <i data-lucide="printer" class="w-3 h-3"></i> 訪問名簿を出力
+                  </button>
+                </div>
+              </div>
+            </div>
+            
+            <div class="font-bold">
+              <h3 class="text-[10px] font-bold text-slate-400 uppercase mb-3 flex items-center gap-2"><i data-lucide="clock" class="w-3 h-3"></i> 最近更新されたデータ</h3>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                ${recent.map(c => `
+                  <div onclick="window.app.selectContact('${c.id}')" class="bg-white p-4 rounded-lg border border-slate-200 hover:border-indigo-400 cursor-pointer transition-all flex items-center justify-between group shadow-sm">
+                    <div>
+                      <div class="font-bold text-sm text-slate-800 group-hover:text-indigo-600">${esc(c.lastName)} ${esc(c.firstName)}</div>
+                      <div class="text-[10px] text-slate-400 mt-1 font-bold">${esc(c.org)}</div>
+                    </div>
+                    <i data-lucide="chevron-right" class="w-4 h-4 text-slate-300 group-hover:text-indigo-400"></i>
+                  </div>
+                `).join('')}
+                ${recent.length === 0 ? '<div class="text-xs text-slate-400 p-2">最近の更新はありません</div>' : ''}
+              </div>
+            </div>
+          </div>
+          
+          <!-- Bulk Project Modal -->
+          ${renderBulkProjectModal()}
+
+        </div>
+      `;
+    };
+
+    const renderSettings = () => `
+      <div class="flex-1 overflow-y-auto p-10 bg-slate-50 fade-in custom-scrollbar">
+        <div class="max-w-2xl mx-auto space-y-6 font-bold text-left">
+          <div class="flex items-center justify-between pb-4 border-b">
+            <div class="flex items-center gap-3">
+              <i data-lucide="settings" class="w-6 h-6 text-slate-400"></i>
+              <h2 class="text-xl font-bold">システム設定</h2>
+            </div>
+            <button onclick="window.app.setView('dashboard')" class="text-slate-500 hover:text-indigo-600 font-bold text-sm flex items-center gap-1 transition-colors">
+              <i data-lucide="x" class="w-4 h-4"></i> 閉じる
+            </button>
+          </div>
+          <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-6">
+            <div>
+              <h3 class="font-bold text-sm text-emerald-600 flex items-center gap-2 mb-2"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i> CSVデータの一括取込</h3>
+              <p class="text-xs text-slate-500 mb-3 font-bold">外部ソフトから書き出したCSVを読み込みます。1行目の見出し名で項目を自動判別します。</p>
+              <label class="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold cursor-pointer transition-colors shadow-sm">
+                <i data-lucide="upload" class="w-4 h-4"></i> ファイルを選択
+                <input type="file" class="hidden" accept=".csv" onchange="window.app.importCSV(this)" />
+              </label>
+            </div>
+            <hr class="border-slate-100" />
+            <div>
+              <h3 class="font-bold text-sm text-indigo-600 flex items-center gap-2 mb-2"><i data-lucide="sparkles" class="w-4 h-4"></i> AI分析 (Gemini API連携)</h3>
+              <div class="flex gap-2">
+                <input type="password" id="input-gemini" value="${esc(state.geminiKey)}" placeholder="APIキーを入力" class="flex-1 p-2 bg-slate-50 border rounded outline-none focus:border-indigo-500 text-xs font-mono font-bold" />
+                <button onclick="window.app.saveGemini()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-xs font-bold shadow-sm">保存</button>
+              </div>
+            </div>
+          </div>
+          <div class="bg-white p-5 rounded-xl border border-rose-100 flex justify-between items-center shadow-sm">
+            <div>
+              <h3 class="font-bold text-xs text-rose-600">全データの消去</h3>
+              <p class="text-[10px] text-rose-400 mt-1 font-bold">※元に戻せません</p>
+            </div>
+            <button onclick="window.app.resetDBAction()" class="px-4 py-2 border border-rose-200 text-rose-600 hover:bg-rose-600 hover:text-white rounded text-xs font-bold transition-colors">リセット実行</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const generateListBodyHtml = (contactsToRender) => {
+      if (!contactsToRender || contactsToRender.length === 0) {
+        return `<tr><td colspan="6" class="p-4 text-center text-slate-500 font-bold text-xs">データがありません</td></tr>`;
+      }
+      return contactsToRender.map(c => `
+        <tr class="border-b border-slate-100 hover:bg-slate-50 cursor-pointer transition-colors" onclick="window.app.selectContact('${c.id}')">
+          <td class="p-2 text-left">
+            <div class="font-bold text-sm text-slate-800 hover:text-indigo-600">${esc(c.lastName)} ${esc(c.firstName)}</div>
+            <div class="text-[8px] text-slate-400 uppercase">${esc(c.lastNameKana)} ${esc(c.firstNameKana)}</div>
+          </td>
+          <td class="p-2 text-left">
+            <div class="text-xs font-bold">${esc(c.org)}</div>
+            <div class="text-[10px] text-slate-500 font-bold">${esc(c.dept)}</div>
+          </td>
+          <td class="p-2 text-xs text-slate-600 font-bold">${esc(c.position) || '-'}</td>
+          <td class="p-2 text-xs text-center font-bold tabular-nums">${calculateAge(c.birthDate) || c.age || '-'}</td>
+          <td class="p-2 text-[10px] leading-tight text-left">
+            ${c.mobile ? `<div class="font-bold font-sans">📱 ${esc(c.mobile)}</div>` : ''}
+            ${c.phone ? `<div class="text-slate-500 font-bold font-sans">📞 ${esc(c.phone)}</div>` : ''}
+          </td>
+          <td class="border-l p-2 hidden print-visible w-40 text-[10px] text-slate-300 font-bold">メモ欄</td>
+        </tr>
+      `).join('');
+    };
+
+    const renderPrintList = () => {
+      return `
+        <div class="flex-1 overflow-y-auto p-10 bg-white fade-in custom-scrollbar">
+          <div class="max-w-4xl mx-auto font-bold">
+            <div class="flex justify-between items-center mb-6 print-hidden border-b pb-4">
+              <button onclick="window.app.setView('dashboard')" class="flex items-center gap-1 text-slate-500 text-sm font-bold hover:text-indigo-600 transition-colors"><i data-lucide="arrow-left" class="w-4 h-4"></i> ダッシュボードに戻る</button>
+              <button onclick="window.print()" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded text-xs font-bold shadow flex items-center gap-2 transition-colors"><i data-lucide="printer" class="w-3 h-3"></i> 印刷・PDF保存</button>
+            </div>
+            <h2 class="text-xl font-bold border-l-4 border-indigo-600 pl-3 mb-4 text-slate-800">訪問・連絡用名簿</h2>
+            <table class="w-full border-collapse border border-slate-200">
+              <thead class="bg-slate-50 text-[10px] text-slate-600 border-b">
+                <tr>
+                  <th class="p-2 text-left font-bold">氏名 (カナ)</th>
+                  <th class="p-2 text-left font-bold">組織 / 部署</th>
+                  <th class="p-2 text-left font-bold">役職</th>
+                  <th class="p-2 text-center font-bold">年齢</th>
+                  <th class="p-2 text-left font-bold">連絡先</th>
+                  <th class="p-2 hidden print-visible border-l font-bold text-center">備考</th>
+                </tr>
+              </thead>
+              <tbody id="print-list-body">
+                ${generateListBodyHtml(getFilteredContacts())}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    };
+
+    const renderStaleList = () => {
+      const staleDate = getStaleDateStr();
+      const filteredStale = getFilteredContacts().filter(c => !c.lastVerified || c.lastVerified < staleDate);
+
+      return `
+        <div class="flex-1 overflow-y-auto p-10 bg-white fade-in custom-scrollbar">
+          <div class="max-w-4xl mx-auto font-bold">
+            <div class="flex justify-between items-center mb-6 print-hidden border-b pb-4">
+              <button onclick="window.app.setView('dashboard')" class="flex items-center gap-1 text-slate-500 text-sm font-bold hover:text-orange-600 transition-colors"><i data-lucide="arrow-left" class="w-4 h-4"></i> ダッシュボードに戻る</button>
+              <button onclick="window.print()" class="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded text-xs font-bold shadow flex items-center gap-2 transition-colors"><i data-lucide="printer" class="w-3 h-3"></i> リストを印刷</button>
+            </div>
+            <h2 class="text-xl font-bold border-l-4 border-orange-500 pl-3 mb-2 text-orange-700">要確認リスト</h2>
+            <p class="text-xs text-slate-500 font-bold mb-6">※情報の最終確認から1年以上経過している担当者の一覧です。</p>
+            <table class="w-full border-collapse border border-slate-200">
+              <thead class="bg-orange-50 text-[10px] text-slate-600 border-b border-orange-100">
+                <tr>
+                  <th class="p-2 text-left font-bold">氏名 (カナ)</th>
+                  <th class="p-2 text-left font-bold">組織 / 部署</th>
+                  <th class="p-2 text-left font-bold">役職</th>
+                  <th class="p-2 text-center font-bold">年齢</th>
+                  <th class="p-2 text-left font-bold">連絡先</th>
+                  <th class="p-2 hidden print-visible border-l font-bold text-center">確認用メモ</th>
+                </tr>
+              </thead>
+              <tbody id="stale-list-body">
+                ${generateListBodyHtml(filteredStale)}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    };
+
+    const renderPrintDetail = () => {
+      const c = state.contacts.find(x => x.id === state.selectedId);
+      if (!c) return '';
+      
+      const displayAge = calculateAge(c.birthDate) || c.age || '-';
+      
+      const t = (c.transfers || []).map(x => ({ ...x, type: 'transfer', sortDate: x.date || "0000-00-00" }));
+      const p = (c.projects || []).map(x => ({ ...x, type: 'project', sortDate: x.date || "0000-00-00" }));
+      const tl = [...t, ...p].sort((a, b) => b.sortDate.localeCompare(a.sortDate));
+
+      const timelineHtml = tl.map(item => `
+        <div class="mb-4 border-b border-slate-100 pb-4 break-inside-avoid text-left font-bold">
+          <div class="flex items-center gap-2 mb-1.5 font-bold">
+            <span class="text-xs font-bold text-slate-500 tabular-nums">${item.date ? item.date.replace(/-/g, '.') : '-'}</span>
+            <span class="text-[9px] px-2 py-0.5 rounded font-bold border font-bold ${item.type === 'transfer' ? 'text-indigo-600 border-indigo-200 bg-indigo-50' : 'text-emerald-600 border-emerald-200 bg-emerald-50'}">
+              ${item.type === 'transfer' ? (item.category === 'change_job' || item.category === 'external' ? '転職' : item.category === 'join' ? '新規入社' : '転勤・転属等') : '実績'}
+            </span>
+          </div>
+          <div class="text-sm font-bold text-slate-800 leading-tight">
+            ${item.type === 'transfer' ? esc(item.note) : `<div>${esc(item.title)}</div><div class="text-xs text-slate-600 mt-1 pl-2 border-l-2 border-slate-200 font-bold">${esc(item.result)}</div>`}
+          </div>
+        </div>
+      `).join('');
+
+      return `
+        <div class="flex-1 overflow-y-auto p-10 bg-white fade-in custom-scrollbar">
+          <div class="max-w-3xl mx-auto">
+            <div class="flex justify-between items-center mb-8 print-hidden border-b pb-4">
+              <button onclick="window.app.setView('detail')" class="flex items-center gap-1 text-slate-500 text-sm font-bold hover:text-indigo-600 transition-colors"><i data-lucide="arrow-left" class="w-4 h-4"></i> 詳細に戻る</button>
+              <button onclick="window.print()" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded text-xs font-bold shadow flex items-center gap-2 transition-colors"><i data-lucide="printer" class="w-3 h-3"></i> 個別台帳を印刷</button>
+            </div>
+            
+            <div class="mb-8 text-left">
+              <div class="text-xs text-slate-500 font-bold mb-1 uppercase tracking-widest">${esc(c.lastNameKana)} ${esc(c.firstNameKana)}</div>
+              <h2 class="text-3xl font-bold text-slate-900 mb-2">${esc(c.lastName)} ${esc(c.firstName)}</h2>
+              <div class="text-sm text-slate-600 font-bold">${esc(c.org)} ${esc(c.dept)} ${c.position ? `・ ${esc(c.position)}` : ''}</div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-8 mb-8 border-t border-b border-slate-100 py-6 text-left font-bold">
+              <div>
+                <h3 class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-3">連絡先</h3>
+                <div class="text-sm font-bold text-slate-700 space-y-2">
+                  <div class="flex"><span class="text-slate-400 text-[10px] w-12 pt-0.5">携帯</span> <span class="font-sans font-bold">${esc(c.mobile) || '-'}</span></div>
+                  <div class="flex"><span class="text-slate-400 text-[10px] w-12 pt-0.5">代表</span> <span class="font-sans font-bold">${esc(c.phone) || '-'}</span></div>
+                  <div class="flex"><span class="text-slate-400 text-[10px] w-12 pt-0.5">Email</span> <span class="font-sans font-bold">${esc(c.email) || '-'}</span></div>
+                </div>
+              </div>
+              <div>
+                <h3 class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-3">個人属性</h3>
+                <div class="text-sm font-bold text-slate-700 space-y-2">
+                  <div class="flex"><span class="text-slate-400 text-[10px] w-16 pt-0.5">年齢</span> <span class="tabular-nums font-bold">${c.birthDate ? esc(c.birthDate.replace(/-/g, '.')) + '生 ' : ''}(${displayAge}歳)</span></div>
+                  <div class="flex"><span class="text-slate-400 text-[10px] w-16 pt-0.5">出身地</span> <span>${esc(c.hometown) || '-'}</span></div>
+                  <div class="flex"><span class="text-slate-400 text-[10px] w-16 pt-0.5">ゴルフ</span> <span>${getGolfLabel(c.playsGolf)}</span></div>
+                  <div class="flex"><span class="text-slate-400 text-[10px] w-16 pt-0.5">最終確認</span> <span class="tabular-nums font-bold">${esc(c.lastVerified) || '-'}</span></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="mb-8 text-left">
+              <h3 class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-3">詳細メモ・人物像</h3>
+              <div class="text-sm font-bold text-slate-800 whitespace-pre-wrap leading-relaxed">${esc(c.notes) || '記録なし'}</div>
+            </div>
+
+            ${state.aiAnalysis[c.id] ? `
+            <div class="mb-8 break-inside-avoid text-left">
+              <h3 class="text-[10px] font-bold text-indigo-400 uppercase tracking-widest mb-2"><i data-lucide="sparkles" class="w-3 h-3 inline"></i> AI分析レポート</h3>
+              <div class="text-sm font-bold text-slate-800 whitespace-pre-wrap leading-relaxed bg-indigo-50 p-4 rounded-lg border border-indigo-100 font-bold">${esc(state.aiAnalysis[c.id])}</div>
+            </div>
+            ` : ''}
+
+            <div class="text-left font-bold">
+              <h3 class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-4 font-bold">経歴・実績一覧</h3>
+              ${timelineHtml || '<div class="text-sm font-bold text-slate-500 font-bold">記録なし</div>'}
+            </div>
+          </div>
+        </div>
+      `;
+    };
+
+    const renderMergeModal = () => {
+      if (!state.mergeModalOpen) return '';
+      const c = state.contacts.find(x => x.id === state.selectedId);
+      if (!c) return '';
+      
+      const candidates = state.contacts.filter(x => 
+        x.id !== state.selectedId && 
+        x.lastName === c.lastName && 
+        x.firstName === c.firstName
+      );
+      
+      const options = candidates.map(x => `<option value="${x.id}">${esc(x.lastName)} ${esc(x.firstName)} (${esc(x.org) || '組織未定'})</option>`).join('');
+
+      return `
+        <div class="fixed inset-0 bg-slate-900/50 z-[90] flex items-center justify-center fade-in text-left font-bold">
+          <div class="bg-white rounded-xl shadow-2xl p-8 max-w-lg w-full font-bold border border-slate-200">
+            <h3 class="text-xl font-bold text-slate-800 mb-4 flex items-center gap-2"><i data-lucide="git-merge" class="w-5 h-5 text-indigo-500"></i> データの統合</h3>
+            <p class="text-xs text-slate-500 font-bold mb-6 leading-relaxed">
+              同じ名前（<span class="text-slate-800">${esc(c.lastName)} ${esc(c.firstName)}</span>）のデータを統合します。<br>
+              連絡先やメモなどの基本情報は結合され、経歴や実績は合体します。統合元のデータは自動的に削除されます。
+            </p>
+            <div class="mb-4">
+              <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2 font-bold">同姓同名の候補データ</label>
+              ${candidates.length > 0 ? `
+                <select id="merge-target-id" class="w-full p-3 bg-slate-50 border border-slate-200 rounded-lg text-sm font-bold outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 transition-all font-bold text-slate-700">
+                  <option value="">-- 統合するデータを選択 --</option>
+                  ${options}
+                </select>
+                <div id="merge-msg" class="text-xs text-rose-500 mt-2 h-4"></div>
+              ` : `
+                <div class="p-3 bg-slate-100 border border-slate-200 rounded-lg text-xs font-bold text-slate-500 text-center">
+                  同姓同名のデータは見つかりませんでした。
+                </div>
+                <input type="hidden" id="merge-target-id" value="">
+              `}
+            </div>
+            <div class="flex justify-end gap-3 font-bold mt-4">
+              <button onclick="window.app.closeMergeModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded text-xs font-bold transition-colors">キャンセル</button>
+              <button onclick="window.app.executeMerge()" class="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-xs font-bold transition-colors shadow-md flex items-center gap-2 disabled:opacity-50" ${candidates.length === 0 ? 'disabled' : ''}>
+                <i data-lucide="check" class="w-4 h-4"></i> 統合を実行
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    };
+
+    const generateBulkProjectCandidatesHtml = () => {
+      const query = (state.bulkProjectSearch || '').toLowerCase().trim();
+      if (!query) return '';
+      
+      const keywords = query.split(/\s+/);
+      const candidates = state.contacts.filter(c => {
+        const textToSearch = [
+          c.lastName || '', c.firstName || '', c.lastNameKana || '', c.firstNameKana || '', c.org || ''
+        ].join(' ').toLowerCase();
+        return keywords.every(kw => textToSearch.includes(kw)); 
+      }).slice(0, 10);
+
+      return `
+        <div class="bg-white border border-slate-200 rounded shadow-sm max-h-40 overflow-y-auto mb-3 custom-scrollbar">
+          ${candidates.map(c => `
+            <div onclick="window.app.toggleBulkProjectTarget('${c.id}')" class="p-2.5 border-b border-slate-100 last:border-b-0 hover:bg-slate-50 cursor-pointer flex items-center justify-between text-xs transition-colors">
+              <div><span class="font-bold text-slate-800">${esc(c.lastName)} ${esc(c.firstName)}</span> <span class="text-[10px] text-slate-500 ml-2">${esc(c.org)}</span></div>
+              ${state.bulkProjectTargetIds.includes(c.id) ? '<i data-lucide="check-square" class="w-4 h-4 text-emerald-500"></i>' : '<i data-lucide="square" class="w-4 h-4 text-slate-300"></i>'}
+            </div>
+          `).join('')}
+          ${candidates.length === 0 ? '<div class="p-3 text-xs text-slate-400 text-center font-bold">見つかりません</div>' : ''}
+        </div>
+      `;
+    };
+
+    const generateBulkProjectSelectedHtml = () => {
+      const selectedContacts = state.contacts.filter(c => state.bulkProjectTargetIds.includes(c.id));
+      return `
+        <div class="flex flex-wrap gap-2 mt-2 min-h-[32px] p-2 bg-slate-50 border border-slate-100 rounded">
+          ${selectedContacts.map(c => `
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-50 text-emerald-700 rounded border border-emerald-200 text-xs font-bold shadow-sm">
+              ${esc(c.lastName)} ${esc(c.firstName)}
+              <button onclick="window.app.toggleBulkProjectTarget('${c.id}')" class="hover:text-rose-500 transition-colors"><i data-lucide="x" class="w-3 h-3"></i></button>
+            </span>
+          `).join('')}
+          ${selectedContacts.length === 0 ? '<span class="text-xs text-slate-400 font-bold pt-1 pl-1">対象者が選択されていません</span>' : ''}
+        </div>
+      `;
+    };
+
+    const renderBulkProjectModal = () => {
+      if (!state.bulkProjectModalOpen) return '';
+
+      return `
+        <div class="fixed inset-0 bg-slate-900/50 z-[90] flex items-center justify-center fade-in text-left font-bold">
+          <div class="bg-white rounded-xl shadow-2xl p-8 max-w-2xl w-full font-bold border border-slate-200 flex flex-col max-h-[90vh]">
+            <h3 class="text-xl font-bold text-slate-800 mb-2 flex items-center gap-2"><i data-lucide="briefcase" class="w-5 h-5 text-emerald-500"></i> 実績の一括登録</h3>
+            <p class="text-xs text-slate-500 font-bold mb-6">選択した複数名に、同じ業務実績（プロジェクト）を一度に追加します。</p>
+            
+            <div class="flex-1 overflow-y-auto pr-2 custom-scrollbar">
+              
+              <div class="mb-6">
+                <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2 font-bold">対象者の検索・追加</label>
+                <div class="relative">
+                  <i data-lucide="search" class="w-4 h-4 absolute left-3 top-2.5 text-slate-400"></i>
+                  <input type="text" id="bulk-search-input" value="${esc(state.bulkProjectSearch)}" oninput="window.app.setBulkProjectSearch(this.value)" placeholder="名前や会社名で検索..." class="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded text-sm font-bold outline-none focus:border-emerald-500 transition-all text-slate-700 mb-2">
+                </div>
+                
+                <div id="bulk-project-candidates-container">
+                  ${generateBulkProjectCandidatesHtml()}
+                </div>
+
+                <div id="bulk-project-selected-container">
+                  ${generateBulkProjectSelectedHtml()}
+                </div>
+              </div>
+
+              <hr class="border-slate-100 mb-6">
+
+              <div class="space-y-4">
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1 font-bold">実施日</label>
+                  <input type="date" id="bulk-proj-date" value="${new Date().toISOString().split('T')[0]}" class="p-2 bg-white border border-slate-200 rounded text-sm font-bold outline-none focus:border-emerald-500 tabular-nums">
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1 font-bold">案件名 (必須)</label>
+                  <input type="text" id="bulk-proj-title" placeholder="例: 〇〇展示会 共同出展" class="w-full p-2 bg-white border border-slate-200 rounded text-sm font-bold outline-none focus:border-emerald-500">
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1 font-bold">詳細・結果</label>
+                  <textarea id="bulk-proj-result" placeholder="具体的な内容や結果を記入..." class="w-full p-3 bg-white border border-slate-200 rounded text-xs font-bold outline-none focus:border-emerald-500 h-24"></textarea>
+                </div>
+                <div id="bulk-msg" class="text-xs text-rose-500 h-4"></div>
+              </div>
+            </div>
+
+            <div class="flex justify-end gap-3 font-bold mt-4 pt-6 border-t border-slate-100">
+              <button onclick="window.app.closeBulkProjectModal()" class="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded text-xs font-bold transition-colors">キャンセル</button>
+              <button onclick="window.app.executeBulkProject()" class="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold transition-colors shadow-md flex items-center gap-2"><i data-lucide="check" class="w-4 h-4"></i> 一括登録を実行</button>
+            </div>
+          </div>
+        </div>
+      `;
+    };
+
+    // --- Detail View Components ---
+
+    const renderProfileTab = (c) => {
+      const displayAge = calculateAge(c.birthDate) || c.age || '-';
+      if (state.isEditing) {
+        return `
+          <div class="space-y-6">
+            <!-- 連絡先 -->
+            <div class="bg-slate-50 p-4 rounded-xl shadow-inner">
+              <h4 class="text-[10px] font-bold text-slate-400 uppercase tracking-widest border-b pb-2 mb-4 font-bold">連絡先情報</h4>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label class="text-[9px] font-bold text-slate-500 mb-1 block font-bold">携帯電話</label>
+                  <input type="text" id="edit-mobile" value="${esc(c.mobile)}" class="w-full p-2 bg-white border rounded text-xs font-bold outline-none focus:border-indigo-400 font-sans" placeholder="090-..." />
+                </div>
+                <div>
+                  <label class="text-[9px] font-bold text-slate-500 mb-1 block font-bold">代表・直通電話</label>
+                  <input type="text" id="edit-phone" value="${esc(c.phone)}" class="w-full p-2 bg-white border rounded text-xs font-bold outline-none focus:border-indigo-400 font-sans" placeholder="03-..." />
+                </div>
+                <div>
+                  <label class="text-[9px] font-bold text-slate-500 mb-1 block font-bold">メール</label>
+                  <input type="text" id="edit-email" value="${esc(c.email)}" class="w-full p-2 bg-white border rounded text-xs font-bold outline-none focus:border-indigo-400 font-mono" placeholder="@" />
+                </div>
+              </div>
+            </div>
+            <!-- 属性 -->
+            <div class="bg-slate-50 p-4 rounded-xl shadow-inner">
+              <h4 class="text-[10px] font-bold text-slate-400 uppercase tracking-widest border-b pb-2 mb-4 font-bold">個人属性</h4>
+              <div class="grid grid-cols-1 sm:grid-cols-5 gap-4">
+                <div class="sm:col-span-2">
+                  <label class="text-[9px] font-bold text-slate-500 mb-1 block font-bold">生年月日 / 手動年齢</label>
+                  <div class="flex gap-2">
+                    <input type="date" id="edit-birthDate" value="${esc(c.birthDate)}" class="flex-1 p-2 bg-white border rounded text-xs font-bold outline-none focus:border-indigo-400 tabular-nums" />
+                    <input type="number" id="edit-age" value="${esc(c.age)}" placeholder="年齢" class="w-16 p-2 bg-white border rounded text-xs font-bold outline-none focus:border-indigo-400 text-center tabular-nums" />
+                    <select id="edit-ageType" class="flex-1 p-2 bg-white border rounded text-[10px] font-bold outline-none focus:border-indigo-400 font-bold">
+                      <option value="estimated" ${c.ageType==='estimated'?'selected':''}>推測</option>
+                      <option value="heard" ${c.ageType==='heard'?'selected':''}>確定</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label class="text-[9px] font-bold text-slate-500 mb-1 block font-bold">出身地</label>
+                  <input type="text" id="edit-hometown" value="${esc(c.hometown)}" class="w-full p-2 bg-white border rounded text-xs font-bold outline-none focus:border-indigo-400 font-bold" placeholder="都道府県" />
+                </div>
+                <div>
+                  <label class="text-[9px] font-bold text-slate-500 mb-1 block font-bold">ゴルフ</label>
+                  <select id="edit-playsGolf" class="w-full p-2 bg-white border rounded text-xs font-bold outline-none focus:border-indigo-400 font-bold">
+                    <option value="" ${c.playsGolf===''?'selected':''}>不明</option>
+                    <option value="true" ${c.playsGolf===true?'selected':''}>あり</option>
+                    <option value="false" ${c.playsGolf===false?'selected':''}>なし</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="text-[9px] font-bold text-slate-500 mb-1 block font-bold">最終確認日</label>
+                  <input type="date" id="edit-lastVerified" value="${esc(c.lastVerified)}" class="w-full p-2 bg-white border rounded text-xs font-bold outline-none focus:border-indigo-400 tabular-nums font-bold" />
+                </div>
+              </div>
+            </div>
+            <!-- メモ -->
+            <div>
+              <label class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2 block font-bold">詳細メモ・人物像</label>
+              <textarea id="edit-notes" class="w-full p-4 bg-slate-50 border rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-indigo-400 h-40 font-bold" placeholder="交渉時の注意点や性格...">${esc(c.notes)}</textarea>
+            </div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-8 font-bold">
+          <div class="space-y-6">
+            <h4 class="text-[10px] font-bold text-slate-300 uppercase tracking-widest border-b pb-2">連絡先情報</h4>
+            <div class="grid grid-cols-2 gap-4 text-left font-bold">
+              <div><p class="text-[9px] font-bold text-slate-400 mb-1 font-bold">携帯電話</p><div class="text-sm font-bold text-slate-700 font-sans">${esc(c.mobile) || '-'}</div></div>
+              <div><p class="text-[9px] font-bold text-slate-400 mb-1 font-bold">代表・固定</p><div class="text-sm font-bold text-slate-700 font-sans">${esc(c.phone) || '-'}</div></div>
+              <div class="col-span-2"><p class="text-[9px] font-bold text-slate-400 mb-1 font-bold">メールアドレス</p><div class="text-sm font-bold text-indigo-600 underline font-sans">${esc(c.email) || '-'}</div></div>
+            </div>
+          </div>
+          <div class="space-y-6 font-bold">
+            <h4 class="text-[10px] font-bold text-slate-300 uppercase tracking-widest border-b pb-2 font-bold">属性・その他</h4>
+            <div class="grid grid-cols-2 gap-4 text-left font-bold">
+              <div><p class="text-[9px] font-bold text-slate-400 mb-1 font-bold">年齢</p><div class="text-sm font-bold text-slate-700 tabular-nums">${c.birthDate ? `${esc(c.birthDate.replace(/-/g, '.'))}生` : ''} <span class="text-indigo-600 font-bold">(${displayAge}歳)</span></div></div>
+              <div><p class="text-[9px] font-bold text-slate-400 mb-1 font-bold">出身地</p><div class="text-sm font-bold text-slate-700 font-bold">${esc(c.hometown) || '-'}</div></div>
+              <div><p class="text-[9px] font-bold text-slate-400 mb-1 font-bold">ゴルフ</p><div class="text-sm font-bold text-slate-700 font-bold">${getGolfLabel(c.playsGolf)}</div></div>
+            </div>
+          </div>
+          <div class="col-span-1 md:col-span-2 space-y-2 pt-4 font-bold text-left">
+            <h4 class="text-[10px] font-bold text-slate-300 uppercase tracking-widest border-b pb-2 font-bold">詳細メモ</h4>
+            <div class="bg-slate-50 p-6 rounded-xl text-xs font-bold text-slate-600 whitespace-pre-wrap leading-relaxed border border-slate-100 font-bold">${esc(c.notes) || '記録なし。'}</div>
+          </div>
+        </div>
+      `;
+    };
+
+    const renderTimelineTab = (c) => {
+      const t = (c.transfers || []).map(x => ({ ...x, type: 'transfer', sortDate: x.date || "0000-00-00" }));
+      const p = (c.projects || []).map(x => ({ ...x, type: 'project', sortDate: x.date || "0000-00-00" }));
+      const u = (c.updateLogs || []).map(x => ({ ...x, type: 'update', sortDate: x.date || "0000-00-00" }));
+      const tl = [...t, ...p, ...u].sort((a, b) => b.sortDate.localeCompare(a.sortDate));
+
+      let btn = '';
+      if(state.geminiKey) {
+        btn = `<button onclick="window.app.analyzeAI()" ${state.isAnalyzing ? 'disabled' : ''} class="px-4 py-1.5 bg-slate-800 text-white rounded-full text-[10px] font-bold flex items-center gap-1 hover:bg-slate-700 transition-colors disabled:opacity-50">
+          ${state.isAnalyzing ? '<i data-lucide="loader-2" class="w-3 h-3 animate-spin"></i> 分析中' : '<i data-lucide="sparkles" class="w-3 h-3"></i> AI分析'}
+        </button>`;
+      }
+      let aiBox = '';
+      if(state.aiAnalysis[c.id]) {
+        aiBox = `<div class="bg-indigo-600 text-white p-5 rounded-xl text-xs font-bold shadow-md mb-6 leading-relaxed border-l-4 border-indigo-300 font-bold">
+          <div class="flex items-center gap-2 mb-3 text-[9px] uppercase tracking-widest opacity-70 font-bold"><i data-lucide="sparkles" class="w-3 h-3"></i> AI ANALYSIS REPORT</div>
+          ${esc(state.aiAnalysis[c.id])}
+        </div>`;
+      }
+
+      const items = tl.map(item => `
+        <div class="relative pl-8 mb-6 font-bold text-left">
+          <div class="absolute left-[-5px] top-1.5 w-2.5 h-2.5 rounded-full border-2 border-white shadow-sm font-bold ${item.type === 'transfer' ? (item.category === 'change_job' || item.category === 'external' ? 'bg-rose-500' : item.category === 'join' ? 'bg-amber-500' : 'bg-indigo-500') : item.type === 'project' ? 'bg-emerald-500' : 'bg-slate-400'}"></div>
+          <div class="bg-white border rounded-lg p-4 shadow-sm text-left font-bold">
+            <div class="flex items-center gap-3 mb-2 font-bold text-left">
+              <span class="text-xs font-bold text-slate-400 tracking-wider tabular-nums font-bold">${item.date ? item.date.replace(/-/g, '.') : '-'}</span>
+              <span class="text-[8px] px-2 py-0.5 rounded font-bold uppercase tracking-widest border border-slate-50 font-bold ${
+                item.type === 'transfer' ? (item.category === 'change_job' || item.category === 'external' ? 'text-rose-600' : item.category === 'join' ? 'text-amber-600' : 'text-indigo-600') : item.type === 'project' ? 'text-emerald-600' : 'text-slate-400'
+              }">
+                ${item.type === 'transfer' ? (item.category === 'change_job' || item.category === 'external' ? '転職' : item.category === 'join' ? '新規入社' : '転勤・転属等') : item.type === 'project' ? '実績' : '更新'}
+              </span>
+            </div>
+            <div class="text-sm font-bold text-slate-800 leading-tight font-bold">
+              ${item.type === 'transfer' ? esc(item.note) : item.type === 'project' ? `<div>${esc(item.title)}</div><div class="text-xs text-slate-400 mt-1 pl-2 border-l-2 border-slate-100 font-bold">${esc(item.result)}</div>` : esc(item.note)}
+            </div>
+          </div>
+        </div>
+      `).join('');
+
+      return `
+        <div class="animate-in fade-in max-w-2xl text-left font-bold">
+          <div class="flex justify-between items-center mb-6 font-bold">
+            <h3 class="text-lg font-bold font-bold text-left">経歴要約・ログ</h3>
+            ${btn}
+          </div>
+          ${aiBox}
+          <div class="border-l-2 border-slate-100 ml-2 font-bold text-left">
+            ${items || '<div class="pl-6 text-xs text-slate-400 font-bold font-bold">記録がありません</div>'}
+          </div>
+        </div>
+      `;
+    };
+
+    const renderHistoryTab = (c) => {
+      const items = (c.transfers || []).map(t => `
+        <div class="p-4 bg-slate-50 rounded-lg border border-slate-200 mb-4 font-bold">
+          <div class="flex justify-between items-center mb-3 font-bold text-left">
+            <div class="flex items-center gap-3 font-bold text-left">
+              ${state.isEditing ? `
+                <select id="trans-cat-${t.id}" class="p-1 border rounded text-[10px] font-bold bg-white outline-none font-bold">
+                  <option value="join" ${t.category==='join'?'selected':''}>新規入社</option>
+                  <option value="transfer" ${t.category==='transfer' || t.category==='internal'?'selected':''}>転勤・転属等</option>
+                  <option value="change_job" ${t.category==='change_job' || t.category==='external'?'selected':''}>転職</option>
+                </select>
+                <input type="date" id="trans-date-${t.id}" value="${esc(t.date)}" class="p-1 border rounded text-[10px] font-bold bg-white outline-none font-bold tabular-nums" />
+              ` : `
+                <span class="text-[9px] font-bold px-2 py-0.5 rounded border uppercase font-bold tracking-widest ${t.category === 'change_job' || t.category === 'external' ? 'bg-rose-50 text-rose-600 border-rose-100' : t.category === 'join' ? 'bg-amber-50 text-amber-600 border-amber-100' : 'bg-indigo-50 text-indigo-600 border-indigo-100'}">${t.category === 'change_job' || t.category === 'external' ? '転職' : t.category === 'join' ? '新規入社' : '転勤・転属等'}</span>
+                <span class="text-xs font-bold text-slate-400 tabular-nums font-bold">${t.date ? t.date.replace(/-/g, '.') : '-'}</span>
+              `}
+            </div>
+            ${state.isEditing ? `<button onclick="window.app.removeTransfer(${t.id})" class="text-rose-400 hover:text-rose-600 transition-colors"><i data-lucide="trash-2" class="w-4 h-4"></i></button>` : ''}
+          </div>
+          ${state.isEditing ? `
+            <input type="text" id="trans-note-${t.id}" value="${esc(t.note)}" placeholder="部署・役職" class="w-full p-2 bg-white border rounded text-xs font-bold outline-none focus:border-indigo-400 font-bold text-left" />
+          ` : `<div class="text-sm font-bold text-slate-800 font-bold text-left">${esc(t.note) || '-'}</div>`}
+        </div>
+      `).join('');
+
+      return `
+        <div class="animate-in fade-in max-w-2xl text-left font-bold">
+          <div class="flex justify-between items-center mb-6 font-bold">
+            <h3 class="text-lg font-bold font-bold">異動・転職履歴</h3>
+            ${state.isEditing ? `<button onclick="window.app.addTransfer()" class="px-3 py-1 bg-indigo-600 text-white rounded text-[10px] font-bold flex items-center gap-1 hover:bg-indigo-700 transition-colors"><i data-lucide="plus" class="w-3 h-3"></i> 追加</button>` : ''}
+          </div>
+          ${items}
+        </div>
+      `;
+    };
+
+    const renderProjectsTab = (c) => {
+      const items = (c.projects || []).map(p => `
+        <div class="p-5 bg-white border border-slate-200 rounded-xl mb-4 shadow-sm font-bold text-left">
+          <div class="flex justify-between items-center mb-3 font-bold text-left">
+            <div class="flex items-center gap-3 font-bold">
+              <div class="text-emerald-500 font-bold"><i data-lucide="calendar" class="w-4 h-4"></i></div>
+              ${state.isEditing ? `
+                <input type="date" id="proj-date-${p.id}" value="${esc(p.date)}" class="p-1 border rounded text-[10px] font-bold bg-white outline-none tabular-nums font-bold" />
+              ` : `<span class="text-[10px] font-bold text-emerald-600 uppercase tracking-widest tabular-nums font-bold">${p.date ? p.date.replace(/-/g, '.') : '-'}</span>`}
+            </div>
+            ${state.isEditing ? `<button onclick="window.app.removeProject(${p.id})" class="text-rose-400 hover:text-rose-600 transition-colors"><i data-lucide="trash-2" class="w-4 h-4"></i></button>` : ''}
+          </div>
+          ${state.isEditing ? `
+            <div class="space-y-2 font-bold text-left">
+              <input type="text" id="proj-title-${p.id}" value="${esc(p.title)}" placeholder="案件名" class="w-full p-2 bg-slate-50 border rounded text-sm font-bold outline-none focus:border-emerald-400 font-bold" />
+              <textarea id="proj-result-${p.id}" placeholder="内容や実績" class="w-full p-2 bg-slate-50 border rounded text-xs font-bold outline-none focus:border-emerald-400 h-24 font-bold text-left">${esc(p.result)}</textarea>
+            </div>
+          ` : `
+            <h4 class="text-base font-bold text-slate-800 mb-2 font-bold text-left">${esc(p.title) || 'タイトル未定'}</h4>
+            <div class="text-xs font-bold text-slate-500 whitespace-pre-wrap leading-relaxed border-l-4 border-emerald-100 pl-3 font-bold text-left">${esc(p.result) || '詳細なし'}</div>
+          `}
+        </div>
+      `).join('');
+
+      return `
+        <div class="animate-in fade-in max-w-2xl text-left font-bold">
+          <div class="flex justify-between items-center mb-6 font-bold">
+            <h3 class="text-lg font-bold font-bold text-left">業務実績・案件録</h3>
+            ${state.isEditing ? `<button onclick="window.app.addProject()" class="px-3 py-1 bg-emerald-600 text-white rounded text-[10px] font-bold flex items-center gap-1 hover:bg-emerald-700 transition-colors"><i data-lucide="plus" class="w-3 h-3"></i> 追加</button>` : ''}
+          </div>
+          ${items}
+        </div>
+      `;
+    };
+
+    const renderDetailView = () => {
+      const c = state.contacts.find(x => x.id === state.selectedId);
+      if (!c) return '';
+
+      const tabContent = 
+        state.activeTab === 'profile' ? renderProfileTab(c) :
+        state.activeTab === 'timeline' ? renderTimelineTab(c) :
+        state.activeTab === 'history' ? renderHistoryTab(c) :
+        state.activeTab === 'projects' ? renderProjectsTab(c) : '';
+
+      return `
+        <div class="flex-1 flex flex-col h-full bg-white animate-in slide-in-from-right duration-300 relative text-left">
+          <!-- Header -->
+          <div class="p-6 border-b bg-white z-20 shadow-sm shrink-0">
+            <div class="flex justify-between items-start">
+              <div class="flex gap-4 items-start w-full">
+                <div class="w-12 h-12 bg-indigo-50 text-indigo-500 rounded-lg flex items-center justify-center shrink-0 border border-indigo-100 font-bold">
+                  <i data-lucide="user-circle" class="w-8 h-8"></i>
+                </div>
+                <div class="flex-1 text-left font-bold">
+                  ${state.isEditing ? `
+                    <!-- 編集ヘッダー -->
+                    <div class="bg-slate-50 p-4 rounded-xl border border-indigo-100 mb-2 grid grid-cols-1 sm:grid-cols-2 gap-4 font-bold text-left">
+                      <div class="space-y-2 text-left font-bold">
+                        <div class="flex gap-2 font-bold">
+                          <div class="flex-1 font-bold"><label class="text-[8px] font-bold text-slate-400 block mb-0.5 font-bold">セイ (必須)</label><input id="edit-lastNameKana" value="${esc(c.lastNameKana)}" class="w-full text-xs p-1.5 border rounded outline-none font-bold" /></div>
+                          <div class="flex-1 font-bold"><label class="text-[8px] font-bold text-slate-400 block mb-0.5 font-bold">メイ</label><input id="edit-firstNameKana" value="${esc(c.firstNameKana)}" class="w-full text-xs p-1.5 border rounded outline-none font-bold" /></div>
+                        </div>
+                        <div class="flex gap-2 font-bold">
+                          <div class="flex-1 font-bold"><label class="text-[8px] font-bold text-slate-400 block mb-0.5 font-bold">姓 (必須)</label><input id="edit-lastName" value="${esc(c.lastName)}" class="w-full text-sm p-1.5 border rounded outline-none font-bold focus:border-indigo-500 font-bold" /></div>
+                          <div class="flex-1 font-bold"><label class="text-[8px] font-bold text-slate-400 block mb-0.5 font-bold">名</label><input id="edit-firstName" value="${esc(c.firstName)}" class="w-full text-sm p-1.5 border rounded outline-none font-bold focus:border-indigo-500 font-bold" /></div>
+                        </div>
+                      </div>
+                      <div class="space-y-2 text-left font-bold">
+                        <div class="font-bold"><label class="text-[8px] font-bold text-slate-400 block mb-0.5 font-bold">組織名</label><input id="edit-org" list="org-list" value="${esc(c.org)}" class="w-full text-xs p-1.5 border rounded outline-none font-bold font-bold" /></div>
+                        <div class="font-bold"><label class="text-[8px] font-bold text-slate-400 block mb-0.5 font-bold">部署・役職</label>
+                          <div class="flex gap-2 font-bold">
+                            <input id="edit-dept" list="dept-list" value="${esc(c.dept)}" placeholder="部署" class="flex-1 text-xs p-1.5 border rounded outline-none font-bold font-bold" />
+                            <input id="edit-position" value="${esc(c.position)}" placeholder="役職" class="w-24 text-xs p-1.5 border rounded outline-none font-bold font-bold" />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ` : `
+                    <!-- 表示ヘッダー -->
+                    <div class="text-[9px] font-bold text-slate-400 mb-1 flex items-center gap-2 font-bold tracking-widest text-left">
+                      ${esc(c.lastNameKana)} ${esc(c.firstNameKana)}
+                    </div>
+                    <h2 class="text-2xl font-bold text-slate-800 leading-tight mb-1 font-bold text-left">${esc(c.lastName)} ${esc(c.firstName)}</h2>
+                    <div class="text-[11px] font-bold text-slate-500 font-bold text-left"><span class="text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded font-bold">${esc(c.org) || '組織未定'}</span> ${esc(c.dept)} ${c.position ? `・ ${esc(c.position)}` : ''}</div>
+                  `}
+                </div>
+                <div class="flex gap-1.5 shrink-0 items-center font-bold">
+                  ${!state.isEditing ? `
+                  <button onclick="window.app.openMergeModal()" class="px-3 py-1.5 rounded text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm bg-white border hover:bg-indigo-50 hover:text-indigo-600 hover:border-indigo-200 text-slate-500 font-bold" title="別の顧客データをこのデータに統合する">
+                    <i data-lucide="git-merge" class="w-3 h-3"></i> 統合
+                  </button>
+                  <button onclick="window.app.setView('print-detail')" class="px-3 py-1.5 rounded text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm bg-white border hover:bg-slate-50 text-slate-700 font-bold" title="この担当者の台帳を印刷">
+                    <i data-lucide="printer" class="w-3 h-3"></i> 印刷
+                  </button>
+                  ` : ''}
+                  <button onclick="window.app.toggleEdit()" class="px-4 py-1.5 rounded text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm ${state.isEditing ? 'bg-emerald-600 hover:bg-emerald-700 text-white font-bold' : 'bg-white border hover:bg-slate-50 text-slate-700 font-bold'}">
+                    ${state.isEditing ? '<i data-lucide="save" class="w-3 h-3"></i> 保存' : '<i data-lucide="edit-3" class="w-3 h-3"></i> 編集'}
+                  </button>
+                  <button onclick="window.app.deleteContactAction('${c.id}')" class="p-1.5 text-rose-400 hover:bg-rose-50 rounded transition-colors font-bold" title="削除">
+                    <i data-lucide="trash-2" class="w-4 h-4"></i>
+                  </button>
+                  <div class="w-px h-5 bg-slate-200 mx-1"></div>
+                  <button onclick="window.app.setView('dashboard')" class="p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 rounded transition-colors font-bold" title="閉じる（ダッシュボードへ戻る）">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+            
+            <!-- Tabs -->
+            <div class="flex border-b bg-slate-50/50 px-4 shrink-0 overflow-x-auto text-left font-bold">
+              ${[
+                { id: 'profile', label: '基本・連絡先', icon: 'user-circle' },
+                { id: 'timeline', label: '経歴要約・ログ', icon: 'layout-list' },
+                { id: 'history', label: '異動・転職履歴', icon: 'history' },
+                { id: 'projects', label: '業務実績', icon: 'briefcase' }
+              ].map(t => `
+                <button onclick="window.app.setTab('${t.id}')" class="px-5 py-3 text-[10px] font-bold relative transition-all whitespace-nowrap uppercase ${state.activeTab === t.id ? 'text-indigo-600 font-bold' : 'text-slate-400 hover:text-slate-600 font-bold'}">
+                  <div class="flex items-center gap-1.5 font-bold"><i data-lucide="${t.icon}" class="w-3.5 h-3.5"></i> ${t.label}</div>
+                  ${state.activeTab === t.id ? '<div class="absolute bottom-0 left-0 right-0 h-[2px] bg-indigo-600 rounded-t"></div>' : ''}
+                </button>
+              `).join('')}
+            </div>
+
+            <!-- Content -->
+            <div class="flex-1 overflow-y-auto p-8 custom-scrollbar bg-white font-bold text-left">
+              ${tabContent}
+            </div>
+
+            <!-- Merge Modal -->
+            ${renderMergeModal()}
+
+          </div>
+        </div>
+      `;
+    };
+
+    // ==========================================
+    // 5. メインレンダーループ
+    // ==========================================
+    const render = () => {
+      const appDiv = document.getElementById('app');
+      
+      const activeEl = document.activeElement;
+      const activeId = activeEl ? activeEl.id : null;
+      let cursorStart = null;
+      let cursorEnd = null;
+      if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
+        try {
+          cursorStart = activeEl.selectionStart;
+          cursorEnd = activeEl.selectionEnd;
+        } catch(e) {}
+      }
+
+      let content = '';
+      if (state.viewMode === 'dashboard') content = renderDashboard();
+      else if (state.viewMode === 'settings') content = renderSettings();
+      else if (state.viewMode === 'print-list') content = renderPrintList();
+      else if (state.viewMode === 'stale-list') content = renderStaleList();
+      else if (state.viewMode === 'print-detail' && state.selectedId) content = renderPrintDetail();
+      else if (state.viewMode === 'detail' && state.selectedId) content = renderDetailView();
+      else content = renderDashboard(); 
+
+      const uniqueOrgs = [...new Set(state.contacts.map(c => c.org))].filter(Boolean);
+      const uniqueDepts = [...new Set(state.contacts.map(c => c.dept))].filter(Boolean);
+
+      appDiv.innerHTML = `
+        <datalist id="org-list">${uniqueOrgs.map(o => `<option value="${esc(o)}"></option>`).join('')}</datalist>
+        <datalist id="dept-list">${uniqueDepts.map(d => `<option value="${esc(d)}"></option>`).join('')}</datalist>
+        ${renderOverlays()}
+        ${renderSidebar()}
+        ${content}
+      `;
+
+      lucide.createIcons();
+
+      if (activeId && activeId !== 'search-input' && activeId !== 'bulk-search-input') { 
+        const el = document.getElementById(activeId);
+        if (el) {
+          el.focus();
+          if (cursorStart !== null && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) {
+            try {
+              el.setSelectionRange(cursorStart, cursorEnd);
+            } catch(e) {}
+          }
+        }
+      }
+    };
+
+    // ==========================================
+    // 6. アプリケーション起動
+    // ==========================================
+    window.addEventListener('DOMContentLoaded', async () => {
+      try {
+        const db = await initDB();
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const store = tx.objectStore(STORE_NAME);
+        const request = store.getAll();
+        
+        request.onsuccess = () => {
+          if (request.result && request.result.length > 0) {
+            state.contacts = request.result;
+          } else {
+            state.contacts = JSON.parse(JSON.stringify(SAMPLE_DATA));
+            saveToDB(state.contacts);
+          }
+          render(); 
+        };
+        
+        request.onerror = (e) => {
+          console.error("データの読み込みに失敗しました", e);
+          render();
+        };
+      } catch (error) {
+        console.error("データベースの初期化に失敗しました", error);
+        render();
+      }
+    });
+
+  </script>
+</body>
+</html>
